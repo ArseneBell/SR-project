@@ -1,0 +1,16 @@
+# Environnement virtuel et caches Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+# Données brutes et matrices lourdes générées (trop volumineux pour Git)
+data/raw/*
+!data/raw/.gitkeep
+*.parquet
+*.pkl
+*.joblib
+results/*
+!results/.gitkeep
+# Fichiers système
+.DS_Store
+Thumbs.db

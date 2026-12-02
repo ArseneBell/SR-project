@@ -1,0 +1,196 @@
+# ==============================================================================
+# PROTOCOLE EXPÉRIMENTAL PRÉENREGISTRÉ — PROJET BELL-ARSÈNE
+# Évaluation des descripteurs structurels et temporels de chemins L3
+# ==============================================================================
+
+metadata:
+  project_name: "L3-Descriptors"
+  protocol_version: "1.0"
+  status: "FROZEN" # Passer à FROZEN avant le premier entraînement sur test
+  registration_date: "2026-11-30"
+  random_seed: 42
+  amendments_log: [] # Toute modification post-gel doit être justifiée ici
+
+# ------------------------------------------------------------------------------
+# 1. JEUX DE DONNÉES, PRÉTRAITEMENT ET GRAPHE POSITIF (Sections 2 & 13)
+# ------------------------------------------------------------------------------
+datasets:
+  - name: "<ml-lastest|ml-25m|autre>"
+    raw_file_path: "data/raw/<fichier>.csv"
+    manifest_path: "data/raw_manifest.csv"
+    dedup_audit_path: "data/dedup_audit.csv"
+    processed_path: "data/events_unique.parquet"
+    time_unit: "seconds" # "seconds" ou "days" (unité commune exigée)
+    rating_scale:
+      min: 1.0 # Adapter selon la base (ex: 1.0)
+      max: 5.0 # Adapter selon la base (ex: 5.0)
+      is_discrete: true
+    positive_graph:
+      primary_threshold_theta: 3.0 # Convention : (r_min + r_max) / 2
+      sensitivity_thresholds: [3.5, 4.0] # Testés sur validation uniquement
+    deduplication:
+      strategy: "keep_latest_deterministic"
+      tie_breaker_column: "event_id" # Règle déterministe si égalité de date
+      run_causal_dedup_sensitivity: true # Si doublons fréquents dans les bruts
+    catalog_definition:
+      availability_rule: "first_historical_appearance" # Ou métadonnée de sortie
+
+# ------------------------------------------------------------------------------
+# 2. CONSTRUCTION CAUSALE DES EXEMPLES ET SCISSION (Section 3)
+# ------------------------------------------------------------------------------
+splitting_and_causality:
+  dev_test_ratio_indicative: [0.70, 0.30] # Scission chronologique stricte
+  horizon_delta: "<duree_ex_30_jours_en_secondes>" # Fixé sur développement
+  embargo_duration: "<au_moins_egal_a_delta>" # Évite tout chevauchement dev/test
+  target_assignment_rule: "latest_cutoff_before_event_within_delta"
+  cutoffs:
+    development:
+      - "<timestamp_c1>"
+      - "<timestamp_c2>"
+      - "<timestamp_c3>"
+    test:
+      - "<timestamp_c_test_1>"
+      - "<timestamp_c_test_2>"
+  sampling:
+    enabled: false # true uniquement si contraintes mémoire sur paires futures
+    sample_rate: 1.0
+    save_inclusion_probabilities: true
+  strict_checks:
+    enforce_max_feature_time_lt_cutoff: true
+    enforce_target_time_in_cutoff_plus_delta: true
+    enforce_zero_label_overlap_dev_test: true
+
+# ------------------------------------------------------------------------------
+# 3. PARAMÈTRES DES DESCRIPTEURS L3 (Sections 4 & 5)
+# ------------------------------------------------------------------------------
+l3_descriptors:
+  zero_path_convention:
+    fill_value: 0.0
+    include_binary_indicator_z_ui: true # z_ui = 1[N_ui > 0]
+    keep_zero_path_candidates: true # Ne jamais supprimer (u, i) si N_ui = 0
+
+  # Les demi-vies et fenêtres sont optimisées uniquement sur validation
+  hyperparameters_search_space:
+    # Paramétrage interprétable : lambda = ln(2) / T_half
+    T_half_days: [1, 7, 30, 90, 180]
+    R_half_days: [7, 30, 90, 180, 365]
+    window_h_days: [7, 14, 30, 60]
+
+  # Valeurs retenues après validation (à geler avant test)
+  frozen_parameters:
+    SA: { lambda: "<val>", mu: "<val>" }
+    SB: { lambda_B: "<val>" }
+    SC: { window_h: "<val>" }
+    SD: {} # Purement structurel
+    SF: { lambda_F: "<val>", mu_F: "<val>" }
+    SG: { lambda_G: "<val>", mu_G: "<val>" }
+    SH: {} # Purement structurel (invariant temporel)
+
+
+# ------------------------------------------------------------------------------
+# 4. VARIABLES DE RÉFÉRENCE (Section 6)
+# ------------------------------------------------------------------------------
+baselines:
+  ordinary_features_ORD:
+    user_stats: ["mean", "median", "std", "min", "max", "count"]
+    item_stats: ["mean", "median", "std", "min", "max", "count"]
+    std_ddof: 1 # Convention échantillon fixée à l'avance
+    missing_imputation: "global_historical_mean"
+    add_missing_indicators: true
+    separate_rating_count_from_positive_degree: true
+  prior_thesis_features:
+    include_LSF_and_UIR: true
+    l3_indices: ["katz_l3", "duration_l3", "age_l3", "katz_l3_dynamic"]
+    audit_exact_multiples_of_N: true # Produire variante exacte + variante dédupliquée
+  external_references:
+    user_item_bias_model: true # r_hat = mu + b_u + b_i
+    temporal_matrix_factorization: true # Évaluée séparément comme repère
+
+
+# ------------------------------------------------------------------------------
+# 5. PLANS D'EXPÉRIENCES ET MODÈLES (Section 7)
+# ------------------------------------------------------------------------------
+experiments:
+  configurations:
+    E0: ["ORD"]
+    E0_plus: ["ORD", "LSF", "UIR", "prior_L3"]
+    E1: ["E0_plus", "SA"]
+    E2: ["E0_plus", "SB"]
+    E3: ["E0_plus", "SC"]
+    E4: ["E0_plus", "SD"]
+    E5: ["E0_plus", "SF"]
+    E6: ["E0_plus", "SG"]
+    E7: ["E0_plus", "SH"]
+    E8: ["E0_plus", "SA", "SB", "SC", "SD", "SF", "SG", "SH"]
+    E9_ablations: "E8_minus_each_single_descriptor"
+    E10: "E0_plus_selected_subset_on_validation"
+    E11_collinearity: ["E0_plus+SA", "E0_plus+SG", "E0_plus+SA+SG"]
+    E12_temporal_degradation: ["no_recency", "permuted_edge_timestamps"]
+
+  models:
+    ridge:
+      normalize_on_dev_only: true
+      alpha_grid: [0.01, 0.1, 1.0, 10.0, 100.0]
+    random_forest:
+      n_estimators_grid: [100, 300]
+      max_depth_grid: [10, 20, null]
+      min_samples_leaf_grid: [5, 20]
+    xgboost:
+      n_estimators_grid: [100, 300]
+      max_depth_grid: [4, 6, 8]
+      learning_rate_grid: [0.03, 0.1]
+      subsample: 0.8
+
+
+# ------------------------------------------------------------------------------
+# 6. ÉVALUATION, TOP-N ET INFÉRENCE STATISTIQUE (Sections 8 & 9)
+# ------------------------------------------------------------------------------
+evaluation:
+  primary_metrics:
+    rating_prediction: "RMSE" # Métrique confirmatoire principale (régression)
+    top_n_ranking: "NDCG@10" # Métrique confirmatoire principale (classement)
+  secondary_metrics:
+    rating_prediction: ["MAE"]
+    top_n_ranking: ["Precision@5", "Precision@10", "Precision@20", "Recall@5", "Recall@10", "Recall@20", "NDCG@5", "NDCG@20"]
+  prediction_clipping:
+    enabled: true # Tronquer r_hat dans [r_min, r_max] de façon identique pour tous
+  top_n_protocol:
+    primary_universe: "all_unseen_catalog_items_before_cutoff" # C_u(c)
+    secondary_universe: "candidates_with_N_ui_gt_0" # C_u^L3(c)
+    conditional_rated_universe: "items_actually_rated_in_horizon"
+    relevance_gain: "binary_r_ge_theta" # Secondaire : gain gradué
+    tie_breaking: "deterministic_item_id_asc"
+    exclude_users_without_positives_in_recall_ndcg: true
+  statistical_inference:
+    confidence_level: 0.95
+    bootstrap_resamples: 1000
+    bootstrap_unit: "user_and_cutoff_block" # Respecte la dépendance intra-utilisateur
+    multiple_testing_correction: "holm" # Appliqué aux tests confirmatoires uniquement
+  subgroups_thresholds_on_dev:
+    user_activity: ["low", "high"]
+    item_popularity: ["low", "high"]
+    path_existence: ["N_ui == 0", "N_ui > 0"]
+
+
+# ------------------------------------------------------------------------------
+# 7. BUDGET DE CALCUL ET CRITÈRES D'EXCLUSION (Sections 1, 9.4 & 13)
+# ------------------------------------------------------------------------------
+compute_budget_and_exclusions:
+  hardware_specs:
+    cpu_cores: "<10cores>"
+    ram_gb: "<16GB>"                           
+    gpu: "none"
+  limits:
+    max_ram_gb: "<limite_memoire>"
+    max_extraction_time_hours_per_dataset: "<limite_heures>"
+  exclusion_criteria:
+    - "Base exclue si horodatages absents ou résolution trop grossière sans documentation"
+    - "Base exclue si aucune note explicite permettant de définir le seuil theta"
+    - "Configuration exclue si échec d'un test unitaire de causalité ou de bornes"
+  tracked_costs:
+    - "graph_build_time_sec"
+    - "l3_enumeration_time_sec"
+    - "feature_extraction_time_per_million_pairs_sec"
+    - "train_time_sec"
+    - "predict_time_sec"
+    - "peak_memory_mb"
