@@ -1,0 +1,2 @@
+dataset_name,source,license,url,version,sha256,download_date,raw_file_path,rating_scale,time_unit
+movielens_latest,GroupLens Research,Non-commercial research use,https://files.grouplens.org/datasets/movielens/ml-latest.zip,2023-07-20,ae77c01e7c895e7d61ba3594a1c5ff191b5f7f3a9d788000315a463322fa44f6,2026-12-03,data/raw/ml-latest/ratings.csv,0.5-5.0,secondsn 
